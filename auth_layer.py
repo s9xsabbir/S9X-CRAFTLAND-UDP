@@ -964,13 +964,14 @@ async def h_stats(req):
 
         # Craftland Follower campaign progress
         c_prog = tracker.get_account_progress(str(account_id or uid))
-        c_comp_distinct = list(dict.fromkeys(ct.normalize_map_code(c).split("#")[0] for c in c_prog.get("completed_maps", []) if c))
+        c_comp_distinct = list(c_prog.get("completed_maps", []))
+        c_completed_runs = tracker.get_completed_count(str(account_id or uid))
         c_err = c_prog.get("errored_maps", [])
-        c_done = len(c_comp_distinct) >= config.TOTAL_MATCHES
+        c_done = c_completed_runs >= config.TOTAL_MATCHES
         c_next = tracker.get_next_unplayed_map(str(account_id or uid), valid_maps, total_required=config.TOTAL_MATCHES)
 
         craftland_data = {
-            "completed_count": min(config.TOTAL_MATCHES, len(c_comp_distinct)),
+            "completed_count": min(config.TOTAL_MATCHES, c_completed_runs),
             "total_required": config.TOTAL_MATCHES,
             "completed_maps": c_comp_distinct,
             "errored_maps": c_err,
@@ -979,7 +980,7 @@ async def h_stats(req):
             "current_map_code": c_next["clean_code"] if c_next else "",
             "current_map_index": c_next["index"] if c_next else None,
             "current_cluster": c_next.get("cluster", "-") if c_next else "-",
-            "remaining_count": max(0, config.TOTAL_MATCHES - len(c_comp_distinct)),
+            "remaining_count": max(0, config.TOTAL_MATCHES - c_completed_runs),
         }
 
         out.append({
@@ -1051,13 +1052,14 @@ async def h_stats(req):
         saved_updated = acc.get("last_update")
 
         c_prog = tracker.get_account_progress(key_str)
-        c_comp_distinct = list(dict.fromkeys(ct.normalize_map_code(c).split("#")[0] for c in c_prog.get("completed_maps", []) if c))
+        c_comp_distinct = list(c_prog.get("completed_maps", []))
+        c_completed_runs = tracker.get_completed_count(key_str)
         c_err = c_prog.get("errored_maps", [])
-        c_done = len(c_comp_distinct) >= config.TOTAL_MATCHES
+        c_done = c_completed_runs >= config.TOTAL_MATCHES
         c_next = tracker.get_next_unplayed_map(key_str, valid_maps, total_required=config.TOTAL_MATCHES)
 
         craftland_data = {
-            "completed_count": min(config.TOTAL_MATCHES, len(c_comp_distinct)),
+            "completed_count": min(config.TOTAL_MATCHES, c_completed_runs),
             "total_required": config.TOTAL_MATCHES,
             "completed_maps": c_comp_distinct,
             "errored_maps": c_err,
@@ -1066,7 +1068,7 @@ async def h_stats(req):
             "current_map_code": c_next["clean_code"] if c_next else "",
             "current_map_index": c_next["index"] if c_next else None,
             "current_cluster": c_next.get("cluster", "-") if c_next else "-",
-            "remaining_count": max(0, config.TOTAL_MATCHES - len(c_comp_distinct)),
+            "remaining_count": max(0, config.TOTAL_MATCHES - c_completed_runs),
         }
 
         out.append({
