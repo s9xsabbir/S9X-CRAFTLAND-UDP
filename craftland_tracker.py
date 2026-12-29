@@ -75,21 +75,13 @@ def audit_configured_maps(map_codes: Sequence[str]) -> Tuple[List[Dict[str, Any]
     valid_list: List[Dict[str, Any]] = []
     invalid_list: List[Dict[str, Any]] = []
 
-    seen_clean = set()
     for idx, raw in enumerate(map_codes, start=1):
         info = validate_map_code(raw)
         info["index"] = idx
-        if not info["valid"]:
+        if info["valid"]:
+            valid_list.append(info)
+        else:
             invalid_list.append(info)
-            continue
-        clean = info["clean_code"]
-        if clean in seen_clean:
-            info["valid"] = False
-            info["reason"] = "Duplicate map code in configuration list"
-            invalid_list.append(info)
-            continue
-        seen_clean.add(clean)
-        valid_list.append(info)
 
     return valid_list, invalid_list
 
@@ -182,6 +174,14 @@ class CraftlandProgressTracker:
         self._save()
         return self._cache[uid_str]
 
+    def get_completed_count(self, uid: str) -> int:
+        """Return successful match runs, including repeated plays on one map."""
+        prog = self.get_account_progress(uid)
+        try:
+            return max(0, int(prog.get("completed_runs", len(prog.get("completed_maps", []))) or 0))
+        except (TypeError, ValueError):
+            return len(prog.get("completed_maps", []))
+
     def is_account_completed(self, uid: str, total_required: int = 20) -> bool:
         # A read-only completion check must not create an empty progress record.
         self._refresh()
@@ -193,8 +193,7 @@ class CraftlandProgressTracker:
                     prog = p
                     break
         if prog:
-            distinct_completed = {normalize_map_code(c).split("#")[0] for c in prog.get("completed_maps", []) if c}
-            if len(distinct_completed) >= total_required:
+            if self.get_completed_count(uid_str) >= total_required:
                 return True
         # Check canonical success file by uid or account_id strictly if records have distinct maps >= total_required
         if self.success_json.exists():
@@ -202,13 +201,11 @@ class CraftlandProgressTracker:
                 if str(item.get("uid") or "") == uid_str or str(item.get("account_id") or "") == uid_str:
                     comp_maps = item.get("completed_maps")
                     if isinstance(comp_maps, list):
-                        distinct_success = {normalize_map_code(c).split("#")[0] for c in comp_maps if c}
-                        if len(distinct_success) >= total_required:
+                        if len(comp_maps) >= total_required:
                             return True
                     elif isinstance(comp_maps, (int, float)) and comp_maps >= total_required:
                         if prog:
-                            distinct_completed = {normalize_map_code(c).split("#")[0] for c in prog.get("completed_maps", []) if c}
-                            if len(distinct_completed) >= total_required:
+                            if self.get_completed_count(uid_str) >= total_required:
                                 return True
                         else:
                             return True
@@ -224,35 +221,14 @@ class CraftlandProgressTracker:
         """Return the next configured valid distinct map that this UID has not yet completed.
         Free Fire follower system strictly requires 20 distinct maps. Never replay finished or in-flight maps."""
         prog = self.get_account_progress(uid)
-        completed = prog.get("completed_maps", [])
-        completed_distinct = {normalize_map_code(c).split("#")[0] for c in completed if c}
-        if len(completed_distinct) >= total_required:
+        if self.get_completed_count(uid) >= total_required:
             return None
-
-        excluded_clean = set()
-        if exclude_maps:
-            excluded_clean = {normalize_map_code(x).split("#")[0] for x in exclude_maps if x}
-
-        errored_clean = {normalize_map_code(e).split("#")[0] for e in prog.get("errored_maps", [])}
-
-        # 1. First priority: try unplayed distinct valid maps not in-flight
+        excluded_clean = {normalize_map_code(x).split("#")[0] for x in (exclude_maps or []) if x}
+        # Reuse the single configured map on every successful run. Avoid starting
+        # a second simultaneous match on the same map for the same account.
         for map_info in valid_maps:
-            clean = map_info["clean_code"]
-            if clean not in completed_distinct and clean not in errored_clean and clean not in excluded_clean:
+            if map_info["clean_code"] not in excluded_clean:
                 return map_info
-
-        # 2. Priority 2: retry any unplayed maps that had temporary server rejections (e.g. status 47) and not excluded
-        unplayed_maps = [
-            m for m in valid_maps
-            if m["clean_code"] not in completed_distinct and m["clean_code"] not in excluded_clean
-        ]
-        if unplayed_maps:
-            # Clear errored status for unplayed maps so they are retried immediately
-            prog["errored_maps"] = []
-            self._dirty_keys.add(str(uid))
-            self._save()
-            return unplayed_maps[0]
-
         return None
 
     def record_map_completed(
@@ -273,17 +249,11 @@ class CraftlandProgressTracker:
         prog = self.get_account_progress(uid_str)
         completed = prog.setdefault("completed_maps", [])
 
-        # Maintain strict distinct maps list without #replay tags
-        distinct_list = []
-        for c in completed:
-            c_clean = normalize_map_code(c).split("#")[0]
-            if c_clean and c_clean not in distinct_list:
-                distinct_list.append(c_clean)
-
-        if clean and clean not in distinct_list:
-            distinct_list.append(clean)
-
-        prog["completed_maps"] = distinct_list
+        # Each successful match is one run, even when the same map is replayed.
+        if clean:
+            completed.append(clean)
+        prog["completed_maps"] = completed
+        prog["completed_runs"] = int(prog.get("completed_runs", max(0, len(completed) - 1)) or 0) + (1 if clean else 0)
         self._dirty_keys.add(uid_str)
 
         # Store identity aliases inside the progress record
@@ -294,7 +264,7 @@ class CraftlandProgressTracker:
                 prog["account_id"] = str(account_creds["account_id"]).strip()
 
         prog["last_updated"] = time.time()
-        is_done = len(distinct_list) >= total_required
+        is_done = int(prog.get("completed_runs", 0)) >= total_required
         newly_completed = is_done and not prog.get("completed_all")
         if newly_completed:
             prog["completed_all"] = True
@@ -328,17 +298,8 @@ class CraftlandProgressTracker:
             if not isinstance(prog, dict):
                 continue
             completed = prog.get("completed_maps", [])
-            distinct_comp = []
-            for c in completed:
-                cc = normalize_map_code(c).split("#")[0]
-                if cc and cc not in distinct_comp:
-                    distinct_comp.append(cc)
-            if len(distinct_comp) != len(completed):
-                prog["completed_maps"] = distinct_comp
-                self._dirty_keys.add(uid_key)
-                cleaned_count += 1
-
-            if len(distinct_comp) < 20:
+            completed_runs = int(prog.get("completed_runs", len(completed)) or 0)
+            if completed_runs < 20:
                 if prog.get("completed_all"):
                     prog["completed_all"] = False
                     self._dirty_keys.add(uid_key)
@@ -395,9 +356,8 @@ class CraftlandProgressTracker:
         """Store one structured completed-account record in success.json."""
         uid_str = str(uid)
         prog = self.get_account_progress(uid_str)
-        distinct_completed = {normalize_map_code(c).split("#")[0] for c in prog.get("completed_maps", []) if c}
-        # Strict requirement: Must have at least total_required distinct maps completed for follower qualification
-        if len(distinct_completed) < total_required:
+        completed_runs = self.get_completed_count(uid_str)
+        if completed_runs < total_required:
             return
 
         creds = creds or {}
@@ -416,7 +376,7 @@ class CraftlandProgressTracker:
             "team": str(creds.get("team_name") or creds.get("team") or ""),
             "region": str(creds.get("region") or ""),
             "type": str(creds.get("auth_type") or creds.get("type") or "guest"),
-            "completed_maps": len(distinct_completed),
+            "completed_maps": completed_runs,
             "completed_at": time.strftime("%Y-%m-%d %H:%M:%S"),
             "timestamp": time.time(),
         }
