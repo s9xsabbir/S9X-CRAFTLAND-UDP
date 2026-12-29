@@ -2825,7 +2825,7 @@ async def functional_lone_wolf(addrs, starter_packet, account_region, client_ver
     # Pre-check: if account already finished all 20 unique maps, exit immediately!
     if tracker.is_account_completed(uid_str, total_required=config.TOTAL_MATCHES):
         prog = tracker.get_account_progress(uid_str)
-        done_cnt = len(prog.get("completed_maps", []))
+        done_cnt = tracker.get_completed_count(uid_str)
         log_ok(f"[CRAFTLAND 20-MAPS] UID {uid_str} already completed {done_cnt}/{config.TOTAL_MATCHES} maps! Cleanly exiting.")
         try:
             bot_state.update_status(uid_str, "COMPLETED (20/20)")
@@ -2858,14 +2858,14 @@ async def functional_lone_wolf(addrs, starter_packet, account_region, client_ver
                         total_required=config.TOTAL_MATCHES,
                     )
                     prog = tracker.get_account_progress(uid_str)
-                    done_cnt = len({ct.normalize_map_code(c).split("#")[0] for c in prog.get("completed_maps", []) if c})
+                    done_cnt = tracker.get_completed_count(uid_str)
                     pct = (done_cnt / config.TOTAL_MATCHES) * 100.0
                     bar_w = 16
                     filled = int(bar_w * done_cnt // config.TOTAL_MATCHES)
                     bar = "█" * filled + "░" * (bar_w - filled)
                     log_ok(f"UID: {uid_str} | Match #{done_cnt}/{config.TOTAL_MATCHES} Done{dur_str} [{bar}] {pct:.0f}%")
                     if is_all_done:
-                        log_ok(f"★ COMPLETED 20/20 ★ UID: {uid_str} finished all {config.TOTAL_MATCHES} distinct maps! -> Saved to success.json")
+                        log_ok(f"★ COMPLETED 20/20 ★ UID: {uid_str} finished {config.TOTAL_MATCHES} matches on the configured map! -> Saved to success.json")
                         try:
                             bot_state.update_status(uid_str, "COMPLETED (20/20)")
                         except Exception:
@@ -3045,9 +3045,9 @@ async def functional_lone_wolf(addrs, starter_packet, account_region, client_ver
                         )
                         if not next_map_info:
                             prog = tracker.get_account_progress(uid_str)
-                            done_cnt = len({ct.normalize_map_code(c).split("#")[0] for c in prog.get("completed_maps", []) if c})
+                            done_cnt = tracker.get_completed_count(uid_str)
                             if done_cnt >= config.TOTAL_MATCHES:
-                                log_ok(f"★ COMPLETED 20/20 ★ UID: {uid_str} finished all {config.TOTAL_MATCHES} distinct maps! -> Saved to success.json")
+                                log_ok(f"★ COMPLETED 20/20 ★ UID: {uid_str} finished {config.TOTAL_MATCHES} matches on the configured map! -> Saved to success.json")
                                 tracker.save_success_account(uid_str, current_account_data, total_required=config.TOTAL_MATCHES)
                                 try:
                                     bot_state.update_status(uid_str, "COMPLETED (20/20)")
@@ -3056,7 +3056,7 @@ async def functional_lone_wolf(addrs, starter_packet, account_region, client_ver
                             elif play_matches:
                                 awaiting_inflight = True
                             else:
-                                log_ok(f"[CRAFTLAND 20-MAPS] UID {uid_str}: Distinct maps completed: {done_cnt}/{config.TOTAL_MATCHES}")
+                                log_ok(f"[CRAFTLAND 20-MAPS] UID {uid_str}: Matches completed: {done_cnt}/{config.TOTAL_MATCHES}")
                             sm.mark_match_finished()
                             release_search_slot()
                             return
@@ -3073,7 +3073,7 @@ async def functional_lone_wolf(addrs, starter_packet, account_region, client_ver
                         prev_state = sm.state
 
                         prog = tracker.get_account_progress(uid_str)
-                        curr_done = len({ct.normalize_map_code(c).split("#")[0] for c in prog.get("completed_maps", []) if c})
+                        curr_done = tracker.get_completed_count(uid_str)
                         log_match(
                             f"UID: {uid_str} | Match #{curr_done + 1}/{config.TOTAL_MATCHES} -> "
                             f"Searching Map #{map_idx}: {map_code[:12]}... ({map_cluster})"
